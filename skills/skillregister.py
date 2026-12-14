@@ -1,5 +1,22 @@
 from pathlib import Path
 
+
+def list_available_skills():
+    skills_directory = Path("./skills")
+    if not skills_directory.exists():
+        return []
+
+    return sorted(
+        directory.name
+        for directory in skills_directory.iterdir()
+        if directory.is_dir()
+        and any(
+            file.is_file() and file.name.casefold() in {"skill.md", "skills.md"}
+            for file in directory.iterdir()
+        )
+    )
+
+
 def check_skills(required_skills):
     file_path = Path("./skills/")
     if not file_path.exists():
@@ -37,7 +54,7 @@ def load_skill(skill_name):
         (
             file
             for file in skill_directory.iterdir()
-            if file.is_file() and file.name.casefold() == "skill.md"
+            if file.is_file() and file.name.casefold() in {"skill.md", "skills.md"}
         ),
         None,
     )
