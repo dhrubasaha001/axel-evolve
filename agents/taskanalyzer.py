@@ -1,7 +1,6 @@
 import json
 import re
 from typing import Any, TypedDict
-
 import ollama
 
 
@@ -26,40 +25,40 @@ def analyze_task(
             {
                 "role": "system",
                 "content": """
-You are the Axel Evolve task analyzer. Decompose the user's request into the
-smallest useful ordered subtasks, assigning each subtask exactly one skill
-from the available skills list. A simple task should still have one subtask.
-Use exact skill names from the inventory. Each subtask must have a unique
-short id, a self-contained task description, a skill, a list of fallback
-agent names, and a list of dependency subtask ids.
+                    You are the Axel Evolve task analyzer. Decompose the user's request into the
+                    smallest useful ordered subtasks, assigning each subtask exactly one skill
+                    from the available skills list. A simple task should still have one subtask.
+                    Use exact skill names from the inventory. Each subtask must have a unique
+                    short id, a self-contained task description, a skill, a list of fallback
+                    agent names, and a list of dependency subtask ids.
 
-The primary agent for a subtask is the generated agent for its assigned skill.
-Only list fallback agents that are present in available_agents, have a
-different skill, and can reasonably perform that particular subtask. Never
-invent an agent. If no compatible fallback exists, use an empty list. Dependencies
-must refer only to earlier subtask ids; use an empty list if there are none.
+                    The primary agent for a subtask is the generated agent for its assigned skill.
+                    Only list fallback agents that are present in available_agents, have a
+                    different skill, and can reasonably perform that particular subtask. Never
+                    invent an agent. If no compatible fallback exists, use an empty list. Dependencies
+                    must refer only to earlier subtask ids; use an empty list if there are none.
 
-Also return required_skills, available_skills, missing_skills, task_analysis,
-complexity_level, and potential_challenges. required_skills must include
-every skill used by a subtask. Return valid JSON only, matching:
-{
-  "task_analysis": "...",
-  "complexity_level": "high/medium/low",
-  "potential_challenges": "...",
-  "required_skills": [],
-  "available_skills": [],
-  "missing_skills": [],
-  "subtasks": [
-    {
-      "id": "step_1",
-      "task": "...",
-      "skill": "...",
-      "fallback_agents": [],
-      "depends_on": []
-    }
-  ]
-}
-""",
+                    Also return required_skills, available_skills, missing_skills, task_analysis,
+                    complexity_level, and potential_challenges. required_skills must include
+                    every skill used by a subtask. Return valid JSON only, matching:
+                    {
+                    "task_analysis": "...",
+                    "complexity_level": "high/medium/low",
+                    "potential_challenges": "...",
+                    "required_skills": [],
+                    "available_skills": [],
+                    "missing_skills": [],
+                    "subtasks": [
+                        {
+                        "id": "step_1",
+                        "task": "...",
+                        "skill": "...",
+                        "fallback_agents": [],
+                        "depends_on": []
+                        }
+                    ]
+                    }
+                    """,
             },
             {
                 "role": "user",

@@ -1,9 +1,7 @@
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
-
 import pytest
-
 import main
 from agents.confidenceevaluator import ConfidenceEvaluation
 from agents.responsecombiner import combine_responses
