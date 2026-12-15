@@ -124,6 +124,9 @@ Newly acquired skills are stored in their own directory under `skills/`, with
 their source URLs recorded in `SKILL.md`. Generated agent modules are stored
 under `agents/generated/`.
 
+## Architecture
+<img width="2850" height="3973" alt="Axel Evolve" src="https://github.com/user-attachments/assets/adcb6801-1fb9-4126-9d4d-015a73299dad" />
+
 ## Docker
 
 The included `Dockerfile` builds the Python application image. Ollama and the
