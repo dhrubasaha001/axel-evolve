@@ -82,6 +82,33 @@ def test_execute_assigned_tasks_passes_feedback_to_agent(
     assert feedback in agent_task
 
 
+@patch("main.run_agent", side_effect=[None, "Recovered answer"])
+@patch("main.load_agent", return_value=Mock())
+@patch("main.load_skill", return_value="# Python instructions")
+@patch("main.check_agent", return_value=True)
+def test_execute_assigned_tasks_reports_retry_progress(
+    check_agent_mock: Mock,
+    load_skill_mock: Mock,
+    load_agent_mock: Mock,
+    run_agent_mock: Mock,
+) -> None:
+    events: list[dict[str, object]] = []
+
+    main.execute_assigned_tasks(
+        "Write a Python function",
+        [_subtask()],
+        ["Python"],
+        progress_callback=events.append,
+    )
+
+    retries = [
+        event["retry_count"]
+        for event in events
+        if event["event"] == "attempt"
+    ]
+    assert retries == [0, 0, 1]
+
+
 @patch("main.run_agent")
 @patch("main.load_agent")
 @patch("main.load_skill", return_value="# Python instructions")

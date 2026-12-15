@@ -216,3 +216,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local task execution history
+data/tasks.sqlite3
+data/tasks.sqlite3-journal

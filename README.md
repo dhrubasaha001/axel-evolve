@@ -78,15 +78,39 @@ macOS or Linux:
 source .venv/bin/activate
 ```
 
-Install the project dependencies and start the application:
+Install the project dependencies:
 
 ```shell
 uv pip install -r requirements.txt
-python main.py
 ```
 
-Enter a task when prompted. Ollama must remain available while the application
-analyzes the task, runs agents, evaluates the response, or acquires a skill.
+Start the API and Streamlit interface in separate terminals from the repository
+root:
+
+```shell
+uvicorn api:app --reload
+```
+
+```shell
+streamlit run app.py
+```
+
+Open the Streamlit URL shown in the terminal. The API listens on
+`http://localhost:8000`; set `AXEL_API_URL` if the UI should use another API
+address. Task state and execution history are stored in `data/tasks.sqlite3` by
+default; set `AXEL_TASK_DB` to change the database path. Ollama must remain
+available while the API analyzes tasks, runs agents, evaluates responses, or
+acquires skills. The original CLI remains available with `python main.py`.
+
+### API endpoints
+
+- `POST /api/tasks` submits a task and returns immediately with its ID.
+- `GET /api/tasks/{id}` returns task details and execution output.
+- `GET /api/tasks/{id}/status` returns the current status and progress.
+- `GET /api/agents` lists generated agents and their current availability.
+- `GET /api/skills` lists acquired skills.
+- `GET /api/history` lists previous tasks.
+- `POST /api/tasks/{id}/feedback` applies feedback and queues a rerun.
 
 ## Running Tests
 
@@ -115,7 +139,9 @@ python -m pytest
 │   ├── skillrefiner.py         # Turns feedback into reusable guidance
 │   └── skillregister.py        # Lists, loads, and refines skills
 ├── tests/                      # Automated tests
-├── main.py                     # Application entry point and orchestration
+├── api.py                      # FastAPI endpoints and background task workers
+├── app.py                      # Streamlit user interface
+├── main.py                     # CLI entry point and shared orchestration
 ├── requirements.txt
 └── Dockerfile
 ```
@@ -129,6 +155,7 @@ under `agents/generated/`.
 
 ## Docker
 
-The included `Dockerfile` builds the Python application image. Ollama and the
-`llama3` model are separate dependencies and must be reachable from the
-container at runtime.
+The included `Dockerfile` runs the FastAPI backend on port 8000. Start the
+Streamlit interface separately with `streamlit run app.py` and configure
+`AXEL_API_URL` to reach the backend. Ollama and the `llama3` model are separate
+dependencies and must be reachable from the API container at runtime.

@@ -50,3 +50,38 @@ Before declaring a task complete, you must internally verify:
 1. `ruff check .` returns 0 warnings/errors.
 2. `mypy .` reports clear type compliance.
 3. `pytest` executes successfully without regressions.
+
+## Learned Refinements
+These refinements supplement, and never override, the core skill instructions.
+
+```
+# Implement the CLI interface for searching by student ID.
+
+```python
+import json
+from dataclasses import dataclass
+from typing import Optional
+
+@dataclass
+class Student:
+    student_id: str
+    name: str
+    age: int
+    grade: str
+    address: str
+    contact_number: str
+
+    def __init__(self, student_id: str, name: str, age: int, grade: str, address: str, contact_number: str):
+        self.student_id = student_id
+        self.name = name
+        self.age = age
+        self.grade = grade
+        self.address = address
+        self.contact_number = contact_number
+
+    def search_by_student_id(self, student_id: str) -> Student:
+        for student in self.students:
+            if student.student_id == student_id:
+                return student
+        return None
+```

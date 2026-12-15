@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import Any
+
 from agents.taskanalyzer import Subtask, analyze_task
 from skills.skillregister import (
     acquire_skill,
@@ -20,6 +23,7 @@ from agents.responsecombiner import combine_responses
 LOW_CONFIDENCE_THRESHOLD = 70
 MAX_AGENT_ATTEMPTS = 5
 MAX_FEEDBACK_RERUNS = 5
+ProgressCallback = Callable[[dict[str, Any]], None]
 
 
 def execute_assigned_tasks(
@@ -27,6 +31,7 @@ def execute_assigned_tasks(
     subtasks: list[Subtask],
     required_skills: list[str],
     feedback: str = "",
+    progress_callback: ProgressCallback | None = None,
 ) -> list[dict[str, str]]:
     """Run planned subtasks with retries and analyzer-approved fallbacks."""
     completed_results: list[dict[str, str]] = []
@@ -41,6 +46,15 @@ def execute_assigned_tasks(
         task_id = str(subtask["id"])
         skill = str(subtask["skill"])
         primary_agent = agent_name_for_skill(skill)
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "event": "subtask_started",
+                    "current_task": subtask["task"],
+                    "active_subtask_id": task_id,
+                    "assigned_agent": primary_agent,
+                }
+            )
         if primary_agent is None:
             print(f"\nInvalid skill for subtask '{task_id}'; task not executed.")
             continue
@@ -75,6 +89,7 @@ def execute_assigned_tasks(
         )
 
         successful_result: dict[str, str] | None = None
+        attempts = 0
         for agent_name in candidate_agents:
             agent_skill = skills_by_agent.get(agent_name)
             if agent_skill is None:
@@ -96,12 +111,23 @@ def execute_assigned_tasks(
                 f"(skill: {agent_skill})."
             )
             for attempt in range(1, MAX_AGENT_ATTEMPTS + 1):
+                if progress_callback is not None:
+                    progress_callback(
+                        {
+                            "event": "attempt",
+                            "current_task": subtask["task"],
+                            "active_subtask_id": task_id,
+                            "assigned_agent": agent_name,
+                            "retry_count": attempts,
+                        }
+                    )
                 agent = load_agent(agent_name)
                 output = (
                     run_agent(agent, task_description, skill_content)
                     if agent is not None
                     else None
                 )
+                attempts += 1
                 if isinstance(output, str) and output.strip():
                     successful_result = {
                         "id": task_id,
@@ -112,6 +138,16 @@ def execute_assigned_tasks(
                         "output": output.strip(),
                     }
                     break
+                if progress_callback is not None:
+                    progress_callback(
+                        {
+                            "event": "attempt",
+                            "current_task": subtask["task"],
+                            "active_subtask_id": task_id,
+                            "assigned_agent": agent_name,
+                            "retry_count": max(attempts - 1, 0),
+                        }
+                    )
                 print(
                     f"Agent '{agent_name}' failed attempt "
                     f"{attempt}/{MAX_AGENT_ATTEMPTS}."
@@ -130,6 +166,16 @@ def execute_assigned_tasks(
 
         completed_results.append(successful_result)
         results_by_id[task_id] = successful_result
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "event": "subtask_completed",
+                    "current_task": subtask["task"],
+                    "active_subtask_id": task_id,
+                    "assigned_agent": successful_result["agent"],
+                    "result": successful_result,
+                }
+            )
         print(
             f"\nSubtask output from '{successful_result['agent']}' "
             f"({successful_result['skill']}):"
@@ -217,9 +263,10 @@ def run_feedback_loop(
     return current_output
 
 
-def main() -> None:
-    prompt = input("Enter your prompt: ")
-
+def _prepare_task(
+    prompt: str,
+    progress_callback: ProgressCallback | None = None,
+) -> tuple[dict[str, Any], list[str], list[str]]:
     available_skills = list_available_skills()
     available_agents = list_available_agents()
     result = analyze_task(prompt, available_skills, available_agents)
@@ -244,10 +291,14 @@ def main() -> None:
         )
 
     acquired_any_skill = False
+    acquired_skills: list[str] = []
     for skill in skills_to_acquire:
         print(f"\nSkill '{skill}' is missing; starting documentation acquisition.")
         if acquire_skill(skill):
             acquired_any_skill = True
+            acquired_skills.append(skill)
+            if progress_callback is not None:
+                progress_callback({"event": "skill_acquired", "skill": skill})
         else:
             print(f"Skill '{skill}' remains unavailable; related tasks may be skipped.")
 
@@ -304,6 +355,93 @@ def main() -> None:
         else:
             print(f"Agent for '{skill}' is not available.")
 
+    return result, required_skills, acquired_skills
+
+
+def execute_task(
+    prompt: str,
+    feedback: str = "",
+    previous_results: list[dict[str, str]] | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> dict[str, Any]:
+    """Prepare, execute, and evaluate one task without interactive input."""
+    if not prompt.strip():
+        raise ValueError("Task cannot be empty.")
+
+    if feedback.strip() and previous_results:
+        skill_feedback: dict[str, list[str]] = {}
+        for result in previous_results:
+            skill_feedback.setdefault(result["skill"], []).append(result["output"])
+        for skill_name, outputs in skill_feedback.items():
+            refine_skill(skill_name, prompt, feedback, "\n\n".join(outputs))
+
+    result, required_skills, acquired_skills = _prepare_task(
+        prompt,
+        progress_callback,
+    )
+    subtasks = result["subtasks"]
+    if progress_callback is not None:
+        progress_callback(
+            {
+                "event": "plan_ready",
+                "subtasks": subtasks,
+                "required_skills": required_skills,
+                "assigned_agents": sorted(
+                    {
+                        agent_name_for_skill(subtask["skill"])
+                        for subtask in subtasks
+                        if agent_name_for_skill(subtask["skill"]) is not None
+                    }
+                ),
+                "acquired_skills": acquired_skills,
+            }
+        )
+
+    completed_results = execute_assigned_tasks(
+        prompt,
+        subtasks,
+        required_skills,
+        feedback=feedback,
+        progress_callback=progress_callback,
+    )
+    if not completed_results:
+        raise RuntimeError("No subtasks completed successfully.")
+
+    combined_output = combine_responses(prompt, subtasks, completed_results)
+    if progress_callback is not None:
+        progress_callback(
+            {"event": "response_combined", "final_response": combined_output}
+        )
+    confidence: int | None = None
+    assessment = ""
+    try:
+        evaluation = evaluate_output(prompt, combined_output)
+        confidence = evaluation.confidence
+        assessment = evaluation.assessment
+    except ValueError as error:
+        assessment = f"Confidence evaluation unavailable: {error}"
+
+    task_result = {
+        "task": prompt,
+        "subtasks": subtasks,
+        "required_skills": required_skills,
+        "acquired_skills": acquired_skills,
+        "assigned_agents": sorted(
+            {item["agent"] for item in completed_results}
+        ),
+        "results": completed_results,
+        "final_response": combined_output,
+        "confidence": confidence,
+        "assessment": assessment,
+    }
+    if progress_callback is not None:
+        progress_callback({"event": "execution_completed", **task_result})
+    return task_result
+
+
+def main() -> None:
+    prompt = input("Enter your prompt: ")
+    result, required_skills, _ = _prepare_task(prompt)
     subtasks = result["subtasks"]
     completed_results = execute_assigned_tasks(prompt, subtasks, required_skills)
     if not completed_results:
