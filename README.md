@@ -1,59 +1,131 @@
 # AXEL EVOLVE
 
-> A self-evolving AI agent system with dynamic skill acquisition, multi-agent orchestration, evaluation, and continuous improvement.
+**A self-evolving, multi-agent system that plans tasks, acquires skills, and
+improves its responses from user feedback.**
 
-## Overview
+AXEL EVOLVE uses locally hosted Ollama models to decompose user requests,
+route subtasks to skill-specific agents, combine their work, and evaluate the
+result. When a required skill is missing, it can create a reusable skill
+document from fetched documentation and then generate an agent for it.
 
-**AXEL EVOLVE** is an AI agent system designed to evolve its capabilities over time.
+## Features
 
-The project explores how AI agents can:
+- **Task decomposition:** Breaks a request into ordered subtasks and assigns a
+  skill to each one.
+- **Multi-agent execution:** Runs the matching agent, retries failed execution
+  up to five times, and can try analyzer-approved fallback agents.
+- **Dynamic skill acquisition:** Makes up to three attempts to fetch
+  documentation and create a `SKILL.md` for a missing skill.
+- **Response synthesis and confidence evaluation:** Combines successful
+  subtask results and evaluates the final response on a 0–100 scale.
+- **Feedback-driven refinement:** For a low-confidence response (below 70), the
+  user can reject it and provide improvement notes. AXEL EVOLVE saves reusable
+  guidance to the involved skills and reruns the subtasks, up to five times.
 
-- Acquire and develop new skills dynamically
-- Orchestrate multiple agents to solve complex tasks
-- Evaluate their own outputs and behavior
-- Learn from evaluation results
-- Continuously improve their capabilities
+## How It Works
 
-## Core Idea
+1. The task analyzer reviews the request and available skills and agents.
+2. Missing skills are acquired from documentation and added under `skills/`.
+   On success, the corresponding agent is generated and the task is analyzed
+   again.
+3. Agents execute subtasks in dependency order. Successful results are retained
+   if another subtask cannot be completed.
+4. The response combiner produces a final answer and identifies incomplete
+   subtasks.
+5. The confidence evaluator scores the combined answer. If the score is below
+   70, the user can accept it or provide feedback to refine the skills and rerun
+   the agents.
 
-Traditional AI agents generally operate with a fixed set of capabilities.
-The goal is to create an agent system that can progressively improve rather than remaining limited to its initial capabilities.
+### Documentation sources
 
-## Skill Acquisition
+Skill acquisition asks Ollama to suggest direct HTTPS documentation URLs,
+preferring primary or official references. The application rejects non-HTTPS
+URLs and destinations that resolve to private or non-public IP addresses.
+Fetched source URLs are included in the generated skill file. Sources are not
+restricted to a domain allowlist, so review generated skills and their sources
+before relying on them.
 
-When task analysis identifies a missing skill, the system makes up to three
-acquisition attempts. It asks Ollama to find documentation pages, fetches only
-public HTTPS URLs, and generates a `SKILL.md` containing the instructions and
-source URLs. After a successful acquisition, it generates the corresponding
-agent and analyzes the task again. If acquisition fails, execution continues
-with available agents and reports any incomplete subtasks.
+## Requirements
 
-When a low-confidence response is rejected, the system asks for written
-feedback, saves reusable refinements to the skills used for the response,
-passes the feedback to those agents, and reruns the subtasks. It allows up to
-five feedback-driven reruns before keeping the latest response.
+- Python 3.12 or later
+- [Ollama](https://ollama.com/) installed and running
+- The `llama3` model available in Ollama
+- Internet access for acquiring missing skills
 
-Key Features
-🧠 Dynamic Skill Acquisition
-🤖 Multi-Agent Orchestration
-📊 Agent Evaluation
-🔄 Continuous Improvement
-🛠️ Extensible Agent Architecture
-Architecture
+Pull the model before running the application:
 
-Architecture details will be documented as the system evolves.
+```shell
+ollama pull llama3
+```
 
-<img width="2834" height="3975" alt="Axel Evolve_v2" src="https://github.com/user-attachments/assets/cb289ebb-4316-4dad-ae3b-5276eaf97290" />
+## Getting Started
 
-Tech Stack
+Create and activate a virtual environment from the repository root:
 
-To be documented based on the current implementation.
+```shell
+uv venv
+```
 
-Project Structure
+Windows PowerShell:
 
-To be documented based on the current implementation.
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
 
-Getting Started
-Prerequisites
+macOS or Linux:
 
-Requirements will be added based on the current implementation.
+```shell
+source .venv/bin/activate
+```
+
+Install the project dependencies and start the application:
+
+```shell
+uv pip install -r requirements.txt
+python main.py
+```
+
+Enter a task when prompted. Ollama must remain available while the application
+analyzes the task, runs agents, evaluates the response, or acquires a skill.
+
+## Running Tests
+
+Install `pytest` in the active environment if it is not already available:
+
+```shell
+uv pip install pytest
+python -m pytest
+```
+
+## Project Structure
+
+```text
+.
+├── agents/
+│   ├── generated/              # Skill-specific agent modules
+│   ├── agentgenerator.py       # Creates agents for available skills
+│   ├── agentrunner.py          # Loads and runs agents
+│   ├── confidenceevaluator.py  # Scores agent responses
+│   ├── responsecombiner.py     # Combines subtask results
+│   └── taskanalyzer.py         # Decomposes and routes tasks
+├── skills/
+│   ├── python/
+│   │   └── SKILL.md            # Example skill instructions
+│   ├── skillacquirer.py        # Fetches docs and creates missing skills
+│   ├── skillrefiner.py         # Turns feedback into reusable guidance
+│   └── skillregister.py        # Lists, loads, and refines skills
+├── tests/                      # Automated tests
+├── main.py                     # Application entry point and orchestration
+├── requirements.txt
+└── Dockerfile
+```
+
+Newly acquired skills are stored in their own directory under `skills/`, with
+their source URLs recorded in `SKILL.md`. Generated agent modules are stored
+under `agents/generated/`.
+
+## Docker
+
+The included `Dockerfile` builds the Python application image. Ollama and the
+`llama3` model are separate dependencies and must be reachable from the
+container at runtime.
