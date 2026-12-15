@@ -50,6 +50,7 @@ def test_execute_assigned_tasks_runs_available_agent(
                 "Assigned subtask:\nImplement the requested feature."
             ),
             "skill": "Python",
+            "requested_skill": "Python",
             "agent": "python",
             "output": "Generated answer",
         }
@@ -58,6 +59,29 @@ def test_execute_assigned_tasks_runs_available_agent(
     load_skill_mock.assert_called_once_with("Python")
     load_agent_mock.assert_called_once_with("python")
     run_agent_mock.assert_called_once()
+
+
+@patch("main.run_agent", return_value="Revised answer")
+@patch("main.load_agent", return_value=Mock())
+@patch("main.load_skill", return_value="# Python instructions")
+@patch("main.check_agent", return_value=True)
+def test_execute_assigned_tasks_passes_feedback_to_agent(
+    check_agent_mock: Mock,
+    load_skill_mock: Mock,
+    load_agent_mock: Mock,
+    run_agent_mock: Mock,
+) -> None:
+    feedback = "Handle malformed input explicitly."
+
+    main.execute_assigned_tasks(
+        "Write a parser",
+        [_subtask()],
+        ["Python"],
+        feedback=feedback,
+    )
+
+    agent_task = run_agent_mock.call_args.args[1]
+    assert feedback in agent_task
 
 
 @patch("main.run_agent")
@@ -83,6 +107,8 @@ def test_execute_assigned_tasks_retries_then_uses_approved_fallback(
 
     assert len(results) == 1
     assert results[0]["agent"] == "data_analysis"
+    assert results[0]["skill"] == "Data Analysis"
+    assert results[0]["requested_skill"] == "Python"
     assert results[0]["output"] == "Backup result"
     assert run_agent_mock.call_count == main.MAX_AGENT_ATTEMPTS + 1
     assert load_agent_mock.call_args_list == [
@@ -122,34 +148,99 @@ def test_execute_assigned_tasks_keeps_partial_results_after_failure(
     assert "Completed" in second_task
 
 
-def test_report_confidence_requests_feedback_for_low_score(capsys: pytest.CaptureFixture[str]) -> None:
+def test_feedback_loop_refines_skills_and_reruns_with_feedback() -> None:
+    initial_results = [
+        {
+            "id": "step_1",
+            "task": "Initial task",
+            "skill": "Python",
+            "requested_skill": "Python",
+            "agent": "python",
+            "output": "Initial answer",
+        }
+    ]
+    revised_results = [
+        {
+            "id": "step_1",
+            "task": "Revised task",
+            "skill": "Python",
+            "requested_skill": "Python",
+            "agent": "python",
+            "output": "Revised answer",
+        }
+    ]
     with (
         patch(
             "main.evaluate_output",
-            return_value=ConfidenceEvaluation(60, "Needs verification."),
+            side_effect=[
+                ConfidenceEvaluation(60, "Needs improvement."),
+                ConfidenceEvaluation(85, "Looks good."),
+            ],
         ),
-        patch("builtins.input", return_value="yes") as input_mock,
+        patch("builtins.input", side_effect=["no", "Make the result more precise."]),
+        patch("main.refine_skill", return_value=True) as refine_mock,
+        patch("main.execute_assigned_tasks", return_value=revised_results) as execute_mock,
+        patch("main.combine_responses", return_value="Revised combined answer"),
     ):
-        main.report_confidence("Original task", "Combined answer")
+        final_output = main.run_feedback_loop(
+            "Original task",
+            [_subtask()],
+            ["Python"],
+            initial_results,
+            "Initial combined answer",
+        )
 
-    input_mock.assert_called_once()
-    assert "Output accepted based on your feedback." in capsys.readouterr().out
+    assert final_output == "Revised combined answer"
+    refine_mock.assert_called_once_with(
+        "Python",
+        "Original task",
+        "Make the result more precise.",
+        "Initial answer",
+    )
+    execute_mock.assert_called_once_with(
+        "Original task",
+        [_subtask()],
+        ["Python"],
+        feedback="Make the result more precise.",
+    )
 
 
-def test_report_confidence_acknowledges_negative_feedback(
+def test_feedback_loop_stops_after_configured_reruns(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    initial_results = [
+        {
+            "id": "step_1",
+            "task": "Initial task",
+            "skill": "Python",
+            "agent": "python",
+            "output": "Initial answer",
+        }
+    ]
     with (
         patch(
             "main.evaluate_output",
-            return_value=ConfidenceEvaluation(60, "Needs verification."),
+            return_value=ConfidenceEvaluation(60, "Needs improvement."),
         ),
-        patch("builtins.input", return_value="no") as input_mock,
+        patch(
+            "builtins.input",
+            side_effect=["no", "Add examples."] * main.MAX_FEEDBACK_RERUNS
+            + ["no"],
+        ),
+        patch("main.refine_skill", return_value=True),
+        patch("main.execute_assigned_tasks", return_value=initial_results),
+        patch("main.combine_responses", return_value="Latest response"),
     ):
-        main.report_confidence("Original task", "Combined answer")
+        final_output = main.run_feedback_loop(
+            "Original task",
+            [_subtask()],
+            ["Python"],
+            initial_results,
+            "Initial combined answer",
+        )
 
-    input_mock.assert_called_once()
-    assert "Sorry the output wasn't satisfactory." in capsys.readouterr().out
+    assert final_output == "Latest response"
+    assert "Feedback rerun limit reached" in capsys.readouterr().out
 
 
 @patch("agents.taskanalyzer.ollama.chat")
@@ -286,7 +377,7 @@ def test_main_acquires_skill_then_reanalyzes_and_executes() -> None:
             ],
         ) as execute_mock,
         patch("main.combine_responses", return_value="Combined response"),
-        patch("main.report_confidence") as confidence_mock,
+        patch("main.run_feedback_loop") as feedback_loop_mock,
     ):
         main.main()
 
@@ -294,7 +385,7 @@ def test_main_acquires_skill_then_reanalyzes_and_executes() -> None:
     generate_agents_mock.assert_called_once_with(["New Skill"])
     assert analyze_mock.call_count == 2
     execute_mock.assert_called_once()
-    confidence_mock.assert_called_once_with("Do something new", "Combined response")
+    feedback_loop_mock.assert_called_once()
 
 
 @patch("agents.responsecombiner.ollama.chat")

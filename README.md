@@ -28,6 +28,11 @@ source URLs. After a successful acquisition, it generates the corresponding
 agent and analyzes the task again. If acquisition fails, execution continues
 with available agents and reports any incomplete subtasks.
 
+When a low-confidence response is rejected, the system asks for written
+feedback, saves reusable refinements to the skills used for the response,
+passes the feedback to those agents, and reruns the subtasks. It allows up to
+five feedback-driven reruns before keeping the latest response.
+
 Key Features
 🧠 Dynamic Skill Acquisition
 🤖 Multi-Agent Orchestration

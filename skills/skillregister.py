@@ -1,6 +1,10 @@
+import tempfile
 from pathlib import Path
 
+import ollama
+
 from skills.skillacquirer import acquire_skill
+from skills.skillrefiner import SkillRefinementError, refine_skill_document
 
 
 def list_available_skills() -> list[str]:
@@ -39,8 +43,11 @@ def check_skills(required_skills: list[str]) -> dict[str, bool] | str:
         for skill in required_skills
     }
 
-def load_skill(skill_name: str) -> str | None:
-    skills_directory = Path("./skills")
+
+def skill_file_for_name(
+    skill_name: str,
+    skills_directory: Path = Path("./skills"),
+) -> Path | None:
     skill_directory = next(
         (
             directory
@@ -52,7 +59,8 @@ def load_skill(skill_name: str) -> str | None:
     ) if skills_directory.exists() else None
     if skill_directory is None:
         return None
-    file_path = next(
+
+    return next(
         (
             file
             for file in skill_directory.iterdir()
@@ -60,6 +68,68 @@ def load_skill(skill_name: str) -> str | None:
         ),
         None,
     )
+
+
+def refine_skill(
+    skill_name: str,
+    task: str,
+    feedback: str,
+    agent_output: str,
+    skills_directory: Path = Path("./skills"),
+) -> bool:
+    """Persist reusable user feedback while retaining the original skill text."""
+    skill_file = skill_file_for_name(skill_name, skills_directory)
+    if skill_file is None:
+        print(f"Cannot refine '{skill_name}': its skill file is unavailable.")
+        return False
+
+    try:
+        current_content = skill_file.read_text(encoding="utf-8")
+        refined_content = refine_skill_document(
+            skill_name,
+            current_content,
+            task,
+            feedback,
+            agent_output,
+        )
+    except (
+        OSError,
+        SkillRefinementError,
+        ollama.RequestError,
+        ollama.ResponseError,
+        ConnectionError,
+    ) as error:
+        print(f"Could not refine skill '{skill_name}': {error}")
+        return False
+
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=skill_file.parent,
+            prefix=f".{skill_file.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_file.write(refined_content)
+            temporary_path = Path(temporary_file.name)
+        temporary_path.replace(skill_file)
+    except OSError as error:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink()
+            except FileNotFoundError:
+                pass
+        print(f"Could not persist refinement for '{skill_name}': {error}")
+        return False
+
+    print(f"Updated persistent instructions for skill '{skill_name}'.")
+    return True
+
+
+def load_skill(skill_name: str) -> str | None:
+    file_path = skill_file_for_name(skill_name)
     if file_path is None:
         return None
 

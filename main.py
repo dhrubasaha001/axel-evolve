@@ -4,6 +4,7 @@ from skills.skillregister import (
     check_skills,
     list_available_skills,
     load_skill,
+    refine_skill,
 )
 from agents.agentgenerator import (
     agent_path_for_skill,
@@ -18,12 +19,14 @@ from agents.responsecombiner import combine_responses
 
 LOW_CONFIDENCE_THRESHOLD = 70
 MAX_AGENT_ATTEMPTS = 5
+MAX_FEEDBACK_RERUNS = 5
 
 
 def execute_assigned_tasks(
     prompt: str,
     subtasks: list[Subtask],
     required_skills: list[str],
+    feedback: str = "",
 ) -> list[dict[str, str]]:
     """Run planned subtasks with retries and analyzer-approved fallbacks."""
     completed_results: list[dict[str, str]] = []
@@ -52,6 +55,11 @@ def execute_assigned_tasks(
             f"Overall user request:\n{prompt}\n\n"
             f"Assigned subtask:\n{subtask['task']}"
         )
+        if feedback.strip():
+            task_description += (
+                "\n\nUser feedback on the previous answer. Apply it while completing "
+                f"this subtask:\n{feedback.strip()}"
+            )
         if dependency_results:
             dependency_context = "\n\nResults from prerequisite subtasks:\n" + "\n".join(
                 f"- {result['id']}: {result['output']}"
@@ -98,7 +106,8 @@ def execute_assigned_tasks(
                     successful_result = {
                         "id": task_id,
                         "task": task_description,
-                        "skill": skill,
+                        "skill": agent_skill,
+                        "requested_skill": skill,
                         "agent": agent_name,
                         "output": output.strip(),
                     }
@@ -130,26 +139,82 @@ def execute_assigned_tasks(
     return completed_results
 
 
-def report_confidence(task: str, output: str) -> None:
-    """Display the final confidence and ask for feedback when it is low."""
-    try:
-        evaluation = evaluate_output(task, output)
-    except ValueError as error:
-        print(f"\nConfidence evaluation unavailable: {error}")
-        return
+def run_feedback_loop(
+    task: str,
+    subtasks: list[Subtask],
+    required_skills: list[str],
+    completed_results: list[dict[str, str]],
+    combined_output: str,
+) -> str:
+    """Refine used skills and rerun agents after negative user feedback."""
+    current_results = completed_results
+    current_output = combined_output
 
-    print(f"\nConfidence evaluation: {evaluation.confidence}/100")
-    print(evaluation.assessment)
-    if evaluation.confidence < LOW_CONFIDENCE_THRESHOLD:
+    for rerun_number in range(MAX_FEEDBACK_RERUNS + 1):
+        try:
+            evaluation = evaluate_output(task, current_output)
+        except ValueError as error:
+            print(f"\nConfidence evaluation unavailable: {error}")
+            return current_output
+
+        print(f"\nConfidence evaluation: {evaluation.confidence}/100")
+        print(evaluation.assessment)
+        if evaluation.confidence >= LOW_CONFIDENCE_THRESHOLD:
+            return current_output
+
         while True:
-            feedback = input("\nWas this output acceptable? (yes/no): ").strip().casefold()
-            if feedback in {"yes", "y"}:
+            response = input("\nWas this output acceptable? (yes/no): ").strip().casefold()
+            if response in {"yes", "y"}:
                 print("Output accepted based on your feedback.")
-                return
-            if feedback in {"no", "n"}:
-                print("Feedback noted. Sorry the output wasn't satisfactory.")
-                return
+                return current_output
+            if response in {"no", "n"}:
+                break
             print("Please answer yes or no.")
+
+        if rerun_number == MAX_FEEDBACK_RERUNS:
+            print(
+                f"Feedback rerun limit reached ({MAX_FEEDBACK_RERUNS}). "
+                "Sorry the output wasn't satisfactory; showing the latest response."
+            )
+            return current_output
+
+        while True:
+            feedback = input("What should be improved? ").strip()
+            if feedback:
+                break
+            print("Please provide at least one improvement.")
+
+        skill_feedback: dict[str, list[str]] = {}
+        for result in current_results:
+            skill_feedback.setdefault(result["skill"], []).append(result["output"])
+        for skill_name, outputs in skill_feedback.items():
+            refine_skill(
+                skill_name,
+                task,
+                feedback,
+                "\n\n".join(outputs),
+            )
+
+        print(f"\nRerunning all subtasks with your feedback ({rerun_number + 1}/"
+              f"{MAX_FEEDBACK_RERUNS})...")
+        current_results = execute_assigned_tasks(
+            task,
+            subtasks,
+            required_skills,
+            feedback=feedback,
+        )
+        if not current_results:
+            print(
+                "No subtasks completed during the rerun. "
+                "Keeping the previous response."
+            )
+            return current_output
+
+        current_output = combine_responses(task, subtasks, current_results)
+        print("\nRevised combined response:")
+        print(current_output)
+
+    return current_output
 
 
 def main() -> None:
@@ -248,7 +313,13 @@ def main() -> None:
     combined_output = combine_responses(prompt, subtasks, completed_results)
     print("\nCombined response:")
     print(combined_output)
-    report_confidence(prompt, combined_output)
+    run_feedback_loop(
+        prompt,
+        subtasks,
+        required_skills,
+        completed_results,
+        combined_output,
+    )
 
 
 if __name__ == "__main__":
