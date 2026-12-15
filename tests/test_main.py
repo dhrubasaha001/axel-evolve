@@ -1,125 +1,234 @@
-from unittest.mock import Mock, patch
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
+
+import pytest
 
 import main
-import pytest
-from agents.confidenceevaluator import ConfidenceEvaluation, evaluate_output
+from agents.confidenceevaluator import ConfidenceEvaluation
+from agents.responsecombiner import combine_responses
+from agents.taskanalyzer import Subtask, analyze_task
+
+
+def _subtask(
+    task_id: str = "step_1",
+    task: str = "Implement the requested feature.",
+    skill: str = "Python",
+    fallbacks: list[str] | None = None,
+    dependencies: list[str] | None = None,
+) -> Subtask:
+    return {
+        "id": task_id,
+        "task": task,
+        "skill": skill,
+        "fallback_agents": fallbacks or [],
+        "depends_on": dependencies or [],
+    }
 
 
 @patch("main.run_agent", return_value="Generated answer")
-@patch("main.evaluate_output")
-@patch("main.load_agent")
+@patch("main.load_agent", return_value=Mock())
 @patch("main.load_skill", return_value="# Python instructions")
 @patch("main.check_agent", return_value=True)
 def test_execute_assigned_tasks_runs_available_agent(
     check_agent_mock: Mock,
     load_skill_mock: Mock,
     load_agent_mock: Mock,
-    evaluate_output_mock: Mock,
     run_agent_mock: Mock,
 ) -> None:
-    load_agent_mock.return_value = Mock()
-    evaluate_output_mock.return_value = ConfidenceEvaluation(
-        confidence=90,
-        assessment="Relevant and complete.",
+    results = main.execute_assigned_tasks(
+        "Write a Python function",
+        [_subtask()],
+        ["Python"],
     )
 
-    executions = main.execute_assigned_tasks("Write a Python function", ["Python"])
-
-    assert executions == [("Python", "Generated answer")]
+    assert results == [
+        {
+            "id": "step_1",
+            "task": (
+                "Overall user request:\nWrite a Python function\n\n"
+                "Assigned subtask:\nImplement the requested feature."
+            ),
+            "skill": "Python",
+            "agent": "python",
+            "output": "Generated answer",
+        }
+    ]
     check_agent_mock.assert_called_once()
     load_skill_mock.assert_called_once_with("Python")
     load_agent_mock.assert_called_once_with("python")
     run_agent_mock.assert_called_once()
-    evaluate_output_mock.assert_called_once_with(
-        "Write a Python function",
-        "Generated answer",
-    )
 
 
 @patch("main.run_agent")
 @patch("main.load_agent")
-@patch("main.load_skill", return_value="# Missing instructions")
-@patch("main.check_agent", return_value=False)
-def test_execute_assigned_tasks_skips_unavailable_agent(
+@patch("main.load_skill", return_value="# Python instructions")
+@patch("main.check_agent", return_value=True)
+def test_execute_assigned_tasks_retries_then_uses_approved_fallback(
     check_agent_mock: Mock,
     load_skill_mock: Mock,
     load_agent_mock: Mock,
     run_agent_mock: Mock,
 ) -> None:
-    executions = main.execute_assigned_tasks("Write a Python function", ["Python"])
+    load_agent_mock.side_effect = [
+        SimpleNamespace() for _ in range(main.MAX_AGENT_ATTEMPTS + 1)
+    ]
+    run_agent_mock.side_effect = [None] * main.MAX_AGENT_ATTEMPTS + ["Backup result"]
 
-    assert executions == []
-    check_agent_mock.assert_called_once()
-    load_skill_mock.assert_not_called()
-    load_agent_mock.assert_not_called()
-    run_agent_mock.assert_not_called()
+    results = main.execute_assigned_tasks(
+        "Complete a combined task",
+        [_subtask(fallbacks=["data_analysis"])],
+        ["Python", "Data Analysis"],
+    )
+
+    assert len(results) == 1
+    assert results[0]["agent"] == "data_analysis"
+    assert results[0]["output"] == "Backup result"
+    assert run_agent_mock.call_count == main.MAX_AGENT_ATTEMPTS + 1
+    assert load_agent_mock.call_args_list == [
+        call("python")
+    ] * main.MAX_AGENT_ATTEMPTS + [call("data_analysis")]
+    assert load_skill_mock.call_args_list == [call("Python"), call("Data Analysis")]
 
 
-def test_low_confidence_output_is_accepted_when_feedback_is_positive(
-    capsys: pytest.CaptureFixture[str],
+@patch("main.run_agent", return_value=None)
+@patch("main.load_agent", return_value=Mock())
+@patch("main.load_skill", return_value="# Python instructions")
+@patch("main.check_agent", return_value=True)
+def test_execute_assigned_tasks_keeps_partial_results_after_failure(
+    check_agent_mock: Mock,
+    load_skill_mock: Mock,
+    load_agent_mock: Mock,
+    run_agent_mock: Mock,
 ) -> None:
+    run_agent_mock.side_effect = ["Completed", *([None] * main.MAX_AGENT_ATTEMPTS)]
+    subtasks = [
+        _subtask(),
+        _subtask(
+            task_id="step_2",
+            task="Use the first result.",
+            dependencies=["step_1"],
+        ),
+    ]
+
+    results = main.execute_assigned_tasks(
+        "Complete both steps",
+        subtasks,
+        ["Python"],
+    )
+
+    assert [result["id"] for result in results] == ["step_1"]
+    second_task = run_agent_mock.call_args_list[1].args[1]
+    assert "Completed" in second_task
+
+
+def test_report_confidence_requests_feedback_for_low_score(capsys: pytest.CaptureFixture[str]) -> None:
     with (
-        patch("main.check_agent", return_value=True),
-        patch("main.load_skill", return_value="# Python instructions"),
-        patch("main.load_agent", return_value=Mock()),
-        patch("main.run_agent", return_value="Generated answer"),
         patch(
             "main.evaluate_output",
             return_value=ConfidenceEvaluation(60, "Needs verification."),
         ),
         patch("builtins.input", return_value="yes") as input_mock,
     ):
-        main.execute_assigned_tasks("Write a Python function", ["Python"])
+        main.report_confidence("Original task", "Combined answer")
 
     input_mock.assert_called_once()
-    assert "Output accepted based on your feedback." in str(capsys.readouterr().out)
+    assert "Output accepted based on your feedback." in capsys.readouterr().out
 
 
-def test_low_confidence_output_acknowledges_negative_feedback(
+def test_report_confidence_acknowledges_negative_feedback(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with (
-        patch("main.check_agent", return_value=True),
-        patch("main.load_skill", return_value="# Python instructions"),
-        patch("main.load_agent", return_value=Mock()),
-        patch("main.run_agent", return_value="Generated answer"),
         patch(
             "main.evaluate_output",
             return_value=ConfidenceEvaluation(60, "Needs verification."),
         ),
         patch("builtins.input", return_value="no") as input_mock,
     ):
-        main.execute_assigned_tasks("Write a Python function", ["Python"])
+        main.report_confidence("Original task", "Combined answer")
 
     input_mock.assert_called_once()
-    assert "Sorry the output wasn't satisfactory." in str(capsys.readouterr().out)
+    assert "Sorry the output wasn't satisfactory." in capsys.readouterr().out
 
 
-@patch("agents.confidenceevaluator.ollama.chat")
-def test_evaluate_output_parses_valid_evaluation(chat_mock: Mock) -> None:
+@patch("agents.taskanalyzer.ollama.chat")
+def test_analyze_task_normalizes_plan_and_compatible_fallbacks(chat_mock: Mock) -> None:
     chat_mock.return_value = {
         "message": {
-            "content": '{"confidence": 82, "assessment": "Mostly complete."}'
+            "content": json.dumps(
+                {
+                    "required_skills": ["Python", "Data Analysis"],
+                    "available_skills": ["python", "data analysis"],
+                    "missing_skills": [],
+                    "subtasks": [
+                        {
+                            "id": "step_1",
+                            "task": "Prepare the data.",
+                            "skill": "python",
+                            "fallback_agents": ["data_analysis", "not_installed"],
+                            "depends_on": [],
+                        }
+                    ],
+                }
+            )
         }
     }
 
-    evaluation = evaluate_output("Summarize this", "A summary.")
-
-    assert evaluation == ConfidenceEvaluation(
-        confidence=82,
-        assessment="Mostly complete.",
+    result = analyze_task(
+        "Prepare and analyze data",
+        ["Python", "Data Analysis"],
+        ["python", "data_analysis"],
     )
 
+    assert result is not None
+    assert result["subtasks"][0]["skill"] == "Python"
+    assert result["subtasks"][0]["fallback_agents"] == ["data_analysis"]
 
-@patch("agents.confidenceevaluator.ollama.chat")
-def test_evaluate_output_rejects_out_of_range_score(chat_mock: Mock) -> None:
+
+@patch("agents.taskanalyzer.ollama.chat")
+def test_analyze_task_rejects_forward_dependencies(chat_mock: Mock) -> None:
     chat_mock.return_value = {
-        "message": {"content": '{"confidence": 101, "assessment": "Excellent."}'}
+        "message": {
+            "content": json.dumps(
+                {
+                    "required_skills": ["Python"],
+                    "available_skills": ["Python"],
+                    "missing_skills": [],
+                    "subtasks": [
+                        {
+                            "id": "step_1",
+                            "task": "Do work.",
+                            "skill": "Python",
+                            "fallback_agents": [],
+                            "depends_on": ["step_2"],
+                        }
+                    ],
+                }
+            )
+        }
     }
 
-    try:
-        evaluate_output("Summarize this", "A summary.")
-    except ValueError as error:
-        assert str(error) == "Confidence evaluator score must be an integer from 0 to 100."
-    else:
-        raise AssertionError("Expected invalid evaluator score to be rejected.")
+    result = analyze_task("Do work", ["Python"], ["python"])
+
+    assert result is None
+
+
+@patch("agents.responsecombiner.ollama.chat")
+def test_combine_responses_mentions_incomplete_subtasks(chat_mock: Mock) -> None:
+    chat_mock.return_value = {"message": {"content": "Partial combined answer."}}
+
+    output = combine_responses(
+        "Complete both steps",
+        [
+            _subtask(),
+            _subtask(task_id="step_2", task="Finish the second step."),
+        ],
+        [{"id": "step_1", "task": "Implement.", "skill": "Python", "agent": "python", "output": "Done."}],
+    )
+
+    assert output == "Partial combined answer."
+    call_payload = json.loads(chat_mock.call_args.kwargs["messages"][1]["content"])
+    assert call_payload["incomplete_subtasks"] == [
+        {"id": "step_2", "task": "Finish the second step."}
+    ]
