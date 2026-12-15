@@ -1,5 +1,10 @@
 from agents.taskanalyzer import Subtask, analyze_task
-from skills.skillregister import check_skills, list_available_skills, load_skill
+from skills.skillregister import (
+    acquire_skill,
+    check_skills,
+    list_available_skills,
+    load_skill,
+)
 from agents.agentgenerator import (
     agent_path_for_skill,
     check_agent,
@@ -156,8 +161,51 @@ def main() -> None:
     if result is None:
         raise RuntimeError("Task analysis failed; cannot select skills or agents.")
 
+    available_skill_names = {skill.casefold() for skill in available_skills}
+    requested_missing_skills = result.get("missing_skills", [])
+    skills_to_acquire = [
+        skill
+        for skill in result["required_skills"]
+        if skill.casefold() not in available_skill_names
+    ]
+    if isinstance(requested_missing_skills, list):
+        skills_to_acquire.extend(
+            skill
+            for skill in requested_missing_skills
+            if isinstance(skill, str)
+            and skill.strip()
+            and skill.casefold() not in available_skill_names
+            and skill not in skills_to_acquire
+        )
+
+    acquired_any_skill = False
+    for skill in skills_to_acquire:
+        print(f"\nSkill '{skill}' is missing; starting documentation acquisition.")
+        if acquire_skill(skill):
+            acquired_any_skill = True
+        else:
+            print(f"Skill '{skill}' remains unavailable; related tasks may be skipped.")
+
+    if acquired_any_skill:
+        updated_skills = list_available_skills()
+        newly_acquired_skills = [
+            skill for skill in updated_skills if skill.casefold() not in available_skill_names
+        ]
+        if newly_acquired_skills:
+            generate_agents(newly_acquired_skills)
+        available_skills = updated_skills
+        available_agents = list_available_agents()
+        result = analyze_task(prompt, available_skills, available_agents)
+        if result is None:
+            raise RuntimeError(
+                "Task analysis failed after acquiring new skills; "
+                "cannot select agents."
+            )
+
     required_skills = result["required_skills"]
     skills = check_skills(required_skills)
+    if isinstance(skills, str):
+        raise RuntimeError(skills)
     print("The Required Skills are: ", required_skills)
     for skill, is_available in skills.items():
         if is_available:

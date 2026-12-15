@@ -97,10 +97,14 @@ every skill used by a subtask. Return valid JSON only, matching:
             if skill.casefold() in available_skill_lookup
         ]
         missing_skills = _string_list(output.get("missing_skills"))
+        known_skill_lookup = dict(available_skill_lookup)
+        for skill in required_skills + missing_skills:
+            if skill.casefold() not in known_skill_lookup:
+                known_skill_lookup[skill.casefold()] = skill
 
         subtasks = _normalize_subtasks(
             output.get("subtasks"),
-            available_skill_lookup,
+            known_skill_lookup,
             available_agent_lookup,
             agent_skill_lookup,
             set(required_skills + selected_skills),
@@ -109,11 +113,17 @@ every skill used by a subtask. Return valid JSON only, matching:
             raise ValueError("Task analyzer did not provide any valid subtasks.")
 
         planned_skills = [subtask["skill"] for subtask in subtasks]
-        output["required_skills"] = _unique_strings(
+        all_required_skills = _unique_strings(
             required_skills + selected_skills + missing_skills + planned_skills
         )
+        unavailable_skills = [
+            skill
+            for skill in all_required_skills
+            if skill.casefold() not in available_skill_lookup
+        ]
+        output["required_skills"] = all_required_skills
         output["available_skills"] = _unique_strings(selected_skills)
-        output["missing_skills"] = _unique_strings(missing_skills)
+        output["missing_skills"] = _unique_strings(missing_skills + unavailable_skills)
         output["subtasks"] = subtasks
         return output
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as error:

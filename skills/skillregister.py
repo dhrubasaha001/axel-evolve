@@ -1,7 +1,9 @@
 from pathlib import Path
 
+from skills.skillacquirer import acquire_skill
 
-def list_available_skills():
+
+def list_available_skills() -> list[str]:
     skills_directory = Path("./skills")
     if not skills_directory.exists():
         return []
@@ -17,7 +19,7 @@ def list_available_skills():
     )
 
 
-def check_skills(required_skills):
+def check_skills(required_skills: list[str]) -> dict[str, bool] | str:
     file_path = Path("./skills/")
     if not file_path.exists():
         return "Skills directory does not exist."
@@ -37,7 +39,7 @@ def check_skills(required_skills):
         for skill in required_skills
     }
 
-def load_skill(skill_name):
+def load_skill(skill_name: str) -> str | None:
     skills_directory = Path("./skills")
     skill_directory = next(
         (
@@ -49,7 +51,7 @@ def load_skill(skill_name):
         None,
     ) if skills_directory.exists() else None
     if skill_directory is None:
-        return f"Skill file for '{skill_name}' does not exist."
+        return None
     file_path = next(
         (
             file
@@ -59,7 +61,7 @@ def load_skill(skill_name):
         None,
     )
     if file_path is None:
-        return f"Skill file for '{skill_name}' does not exist."
+        return None
 
     with file_path.open("r", encoding="utf-8") as skill_file:
         return skill_file.read()

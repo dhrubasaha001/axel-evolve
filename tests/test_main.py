@@ -214,6 +214,89 @@ def test_analyze_task_rejects_forward_dependencies(chat_mock: Mock) -> None:
     assert result is None
 
 
+@patch("agents.taskanalyzer.ollama.chat")
+def test_analyze_task_keeps_missing_skill_for_acquisition(chat_mock: Mock) -> None:
+    chat_mock.return_value = {
+        "message": {
+            "content": json.dumps(
+                {
+                    "required_skills": ["New Skill"],
+                    "available_skills": [],
+                    "missing_skills": ["New Skill"],
+                    "subtasks": [
+                        {
+                            "id": "step_1",
+                            "task": "Use the newly learned capability.",
+                            "skill": "New Skill",
+                            "fallback_agents": [],
+                            "depends_on": [],
+                        }
+                    ],
+                }
+            )
+        }
+    }
+
+    result = analyze_task("Use a new skill", [], [])
+
+    assert result is not None
+    assert result["missing_skills"] == ["New Skill"]
+    assert result["subtasks"][0]["skill"] == "New Skill"
+
+
+def test_main_acquires_skill_then_reanalyzes_and_executes() -> None:
+    initial_plan = {
+        "required_skills": ["New Skill"],
+        "available_skills": [],
+        "missing_skills": ["New Skill"],
+        "subtasks": [_subtask(skill="New Skill")],
+    }
+    acquired_plan = {
+        "required_skills": ["New Skill"],
+        "available_skills": ["New Skill"],
+        "missing_skills": [],
+        "subtasks": [_subtask(skill="New Skill")],
+    }
+    with (
+        patch("builtins.input", return_value="Do something new"),
+        patch(
+            "main.list_available_skills",
+            side_effect=[["Python"], ["Python", "New Skill"]],
+        ),
+        patch(
+            "main.list_available_agents",
+            side_effect=[["python"], ["python", "new_skill"]],
+        ),
+        patch("main.analyze_task", side_effect=[initial_plan, acquired_plan]) as analyze_mock,
+        patch("main.acquire_skill", return_value=True) as acquire_mock,
+        patch("main.generate_agents") as generate_agents_mock,
+        patch("main.agent_path_for_skill", return_value=object()),
+        patch("main.check_agent", return_value=True),
+        patch("main.check_skills", return_value={"New Skill": True}),
+        patch(
+            "main.execute_assigned_tasks",
+            return_value=[
+                {
+                    "id": "step_1",
+                    "task": "Do something new",
+                    "skill": "New Skill",
+                    "agent": "new_skill",
+                    "output": "Completed.",
+                }
+            ],
+        ) as execute_mock,
+        patch("main.combine_responses", return_value="Combined response"),
+        patch("main.report_confidence") as confidence_mock,
+    ):
+        main.main()
+
+    acquire_mock.assert_called_once_with("New Skill")
+    generate_agents_mock.assert_called_once_with(["New Skill"])
+    assert analyze_mock.call_count == 2
+    execute_mock.assert_called_once()
+    confidence_mock.assert_called_once_with("Do something new", "Combined response")
+
+
 @patch("agents.responsecombiner.ollama.chat")
 def test_combine_responses_mentions_incomplete_subtasks(chat_mock: Mock) -> None:
     chat_mock.return_value = {"message": {"content": "Partial combined answer."}}

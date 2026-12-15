@@ -19,6 +19,15 @@ The project explores how AI agents can:
 Traditional AI agents generally operate with a fixed set of capabilities.
 The goal is to create an agent system that can progressively improve rather than remaining limited to its initial capabilities.
 
+## Skill Acquisition
+
+When task analysis identifies a missing skill, the system makes up to three
+acquisition attempts. It asks Ollama to find documentation pages, fetches only
+public HTTPS URLs, and generates a `SKILL.md` containing the instructions and
+source URLs. After a successful acquisition, it generates the corresponding
+agent and analyzes the task again. If acquisition fails, execution continues
+with available agents and reports any incomplete subtasks.
+
 Key Features
 🧠 Dynamic Skill Acquisition
 🤖 Multi-Agent Orchestration
