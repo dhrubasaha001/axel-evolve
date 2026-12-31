@@ -8,7 +8,7 @@ route subtasks to skill-specific agents, combine their work, and evaluate the
 result. When a required skill is missing, it can create a reusable skill
 document from fetched documentation and then generate an agent for it.
 
-[Getting started](#getting-started) | [Model selection](#model-selection) | [API endpoints](#api-endpoints) | [Architecture diagram](#architecture)
+[Python projects](#resumable-python-projects) | [Getting started](#getting-started) | [Model selection](#model-selection) | [API endpoints](#api-endpoints) | [Architecture diagram](#architecture)
 
 ## Features
 
@@ -48,8 +48,7 @@ Axel still creates a Python module for each new skill and skips existing files.
 New agents and the bundled Python agent use `agents/runtime.py` to request
 a structured status and answer. Invalid responses and reported failures trigger
 retries. Existing custom agents may still return plain text. Axel checks for
-common failure phrases, but cannot prove that an answer is correct or run
-generated code. A failed prerequisite blocks its dependents. Independent work
+common failure phrases, but cannot prove that an answer is correct from text alone. Project mode adds executable checks. A failed prerequisite blocks its dependents. Independent work
 continues and partial answers list the missing steps. The API caps confidence
 below 70 for partial results even when the evaluator rates them higher.
 
@@ -161,6 +160,50 @@ acquires skills. The original CLI remains available with `python main.py`.
 - `GET /api/history` lists previous tasks.
 - `POST /api/tasks/{id}/feedback` applies feedback and queues a rerun.
 
+## Resumable Python projects
+
+Use the project CLI for small Python 3.12 command-line applications that read
+standard input and write deterministic standard output. Start Ollama and Docker
+with Linux containers, install the project dependencies, then run from the repo root:
+
+```powershell
+docker pull python:3.12-slim
+python project.py --goal "Read one signed integer and print twice its value" --cases examples/double.json
+```
+
+The planner selects skills and creates missing agents as usual. Completed steps
+are saved before dependent agents continue. A builder using the Python model assembles a flat
+set of up to 12 standard-library modules including `app.py`. Each test gets a fresh
+container with no network or host mounts, a read-only root, a small temporary
+filesystem and CPU, memory, process and time limits. The host compares exact
+stdout (including newlines) and requires exit code zero. Docker must be available.
+There is no fallback to running generated code on the host.
+
+Use 1–20 input/output pairs like [the example](examples/double.json). Without
+`--cases`, the evaluator proposes cases before implementation. Review those cases
+carefully because a model can choose incorrect expectations. The builder sees the
+cases. Passing them establishes only those behaviors.
+
+Failed checks go back to the builder with the previous files and diagnostics.
+The default budget is three candidates per invocation. Change it with
+`--attempts 1` through `--attempts 10`. To continue after an interruption or
+exhausted budget, use the printed ID:
+
+```powershell
+python project.py --resume <project-uuid>
+```
+
+Replace the placeholder with the ID. Resume one process at a time. Axel keeps
+the plan, completed subtasks, cases, latest candidate and failure history in
+`data/projects/<project-uuid>/state.json`. Successful files appear in `output/`
+beside it. Review code before running it outside Docker. Local project data is
+excluded from Git and may contain sensitive inputs. With `--recall`, a new
+project can include an excerpt from one previously passing project selected by
+shared goal words. Enable this only for related projects you trust.
+
+This mode is separate from the web UI and API. It does not deploy services,
+install arbitrary dependencies or automatically restart a stopped process.
+
 ## Running Tests
 
 Install `pytest` in the active environment if it is not already available:
@@ -169,6 +212,9 @@ Install `pytest` in the active environment if it is not already available:
 uv pip install pytest
 python -m pytest
 ```
+
+To include the Docker integration test, pull the image above and run
+`$env:AXEL_TEST_DOCKER="1"; python -m pytest` in PowerShell.
 
 ## Project Structure
 

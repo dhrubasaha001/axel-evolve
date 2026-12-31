@@ -36,18 +36,21 @@ def execute_assigned_tasks(
     required_skills: list[str],
     feedback: str = "",
     progress_callback: ProgressCallback | None = None,
+    resume_results: list[dict[str, str]] | None = None,
 ) -> list[dict[str, str]]:
     """Run planned subtasks with retries and analyzer-approved fallbacks."""
-    completed_results: list[dict[str, str]] = []
+    completed_results = list(resume_results or [])
     skills_by_agent: dict[str, str] = {}
     for skill in required_skills:
         agent_name = agent_name_for_skill(skill)
         if agent_name is not None:
             skills_by_agent[agent_name] = skill
-    results_by_id: dict[str, dict[str, str]] = {}
+    results_by_id = {item["id"]: item for item in completed_results}
 
     for subtask in subtasks:
         task_id = str(subtask["id"])
+        if task_id in results_by_id:
+            continue
         skill = str(subtask["skill"])
         primary_agent = agent_name_for_skill(skill)
         if progress_callback is not None:
