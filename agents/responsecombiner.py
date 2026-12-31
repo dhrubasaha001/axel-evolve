@@ -3,8 +3,7 @@ from typing import Any
 
 import ollama
 
-
-MODEL = "llama3"
+from agents.models import model_for
 
 
 def combine_responses(
@@ -25,7 +24,7 @@ def combine_responses(
         if subtask["id"] not in completed_ids
     ]
     response = ollama.chat(
-        model=MODEL,
+        model=model_for("combiner"),
         messages=[
             {
                 "role": "system",

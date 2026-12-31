@@ -3,6 +3,8 @@ import re
 from typing import Any, TypedDict
 import ollama
 
+from agents.models import model_for
+
 
 class Subtask(TypedDict):
     id: str
@@ -19,7 +21,7 @@ def analyze_task(
 ) -> dict[str, Any] | None:
     """Analyze the request and produce a validated multi-agent task plan."""
     response = ollama.chat(
-        model="llama3",
+        model=model_for("planner"),
         format="json",
         messages=[
             {

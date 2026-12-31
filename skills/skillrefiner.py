@@ -2,8 +2,9 @@ import json
 
 import ollama
 
+from agents.models import model_for
 
-MODEL = "llama3"
+
 REFINEMENTS_HEADING = "## Learned Refinements"
 
 
@@ -28,7 +29,7 @@ def refine_skill_document(
         f"\n\n{REFINEMENTS_HEADING}\n"
     )
     response = ollama.chat(
-        model=MODEL,
+        model=model_for("refiner"),
         format="json",
         messages=[
             {

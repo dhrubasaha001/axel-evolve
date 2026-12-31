@@ -8,12 +8,18 @@ route subtasks to skill-specific agents, combine their work, and evaluate the
 result. When a required skill is missing, it can create a reusable skill
 document from fetched documentation and then generate an agent for it.
 
+[Getting started](#getting-started) | [Model selection](#model-selection) | [API endpoints](#api-endpoints) | [Architecture diagram](#architecture)
+
 ## Features
 
 - **Task decomposition:** Breaks a request into ordered subtasks and assigns a
   skill to each one.
-- **Multi-agent execution:** Runs the matching agent, retries failed execution
-  up to five times, and can try analyzer-approved fallback agents.
+- **Automatic agent creation:** Generates a reusable Python agent for each
+  new skill and preserves existing modules.
+- **Local model routing:** Uses installed coding and evaluation models when
+  available. You can override the model for a single skill or an entire role.
+- **Failure recovery:** Makes up to five attempts per candidate agent, then
+  tries approved fallbacks. Independent steps can still finish if another fails.
 - **Dynamic skill acquisition:** Makes up to three attempts to fetch
   documentation and create a `SKILL.md` for a missing skill.
 - **Response synthesis and confidence evaluation:** Combines successful
@@ -35,6 +41,49 @@ document from fetched documentation and then generate an agent for it.
 5. The confidence evaluator scores the combined answer. If the score is below
    70, the user can accept it or provide feedback to refine the skills and rerun
    the agents.
+
+### Agent creation and execution
+
+Axel still creates a Python module for each new skill and skips existing files.
+New agents and the bundled Python agent use `agents/runtime.py` to request
+a structured status and answer. Invalid responses and reported failures trigger
+retries. Existing custom agents may still return plain text. Axel checks for
+common failure phrases, but cannot prove that an answer is correct or run
+generated code. A failed prerequisite blocks its dependents. Independent work
+continues and partial answers list the missing steps. The API caps confidence
+below 70 for partial results even when the evaluator rates them higher.
+
+For example, if a data import fails, Axel skips a chart that requires the
+imported data. It can still finish an independent task such as drafting a
+report outline. The final answer lists the incomplete step IDs.
+
+### Model selection
+
+Axel checks installed Ollama model names in the order shown below. Only
+`llama3` is required for the default setup.
+
+| Role | Automatic selection order |
+| --- | --- |
+| Python, JavaScript, TypeScript, SQL, Java, Rust, coding and programming agents | `qwen2.5-coder:latest` → `qwen2.5-coder:14b` → `llama3` |
+| Confidence evaluator | `gemma2:9b` → `gemma2:latest` → `llama3` |
+| Planning, synthesis, skill acquisition, refinement and other agents | `llama3` |
+
+Selection checks installed names only. If a specialist is too large for
+your machine, choose a smaller model explicitly.
+
+Set environment variables before starting the CLI or API. The most specific
+setting wins, followed by role, global default, then automatic selection.
+Roles are PLANNER, AGENT, COMBINER, EVALUATOR, ACQUIRER and REFINER.
+Skill names are uppercased with punctuation and spaces converted to underscores.
+
+```powershell
+$env:AXEL_MODEL = "llama3"
+$env:AXEL_SKILL_PYTHON_MODEL = "qwen2.5-coder:14b"
+$env:AXEL_EVALUATOR_MODEL = "gemma2:9b"
+```
+
+Setting only `AXEL_MODEL` disables automatic specialist selection.
+Custom agents with their own model calls keep their existing behavior.
 
 ### Documentation sources
 
@@ -129,6 +178,8 @@ python -m pytest
 │   ├── generated/              # Skill-specific agent modules
 │   ├── agentgenerator.py       # Creates agents for available skills
 │   ├── agentrunner.py          # Loads and runs agents
+│   ├── models.py               # Selects models by role and skill
+│   ├── runtime.py              # Checks structured agent responses
 │   ├── confidenceevaluator.py  # Scores agent responses
 │   ├── responsecombiner.py     # Combines subtask results
 │   └── taskanalyzer.py         # Decomposes and routes tasks

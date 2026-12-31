@@ -49,50 +49,13 @@ def generate_agents(required_skills):
             continue
 
         agent_code = dedent(f'''
-            import ollama
+            from agents.runtime import run_skill
 
             SKILL_NAME = {skill_name!r}
-            MODEL = "llama3"
 
 
             def run(task, skill_content):
-                """
-                Execute a task using this agent's assigned skill.
-                """
-
-                if not task or not task.strip():
-                    raise ValueError("Task cannot be empty.")
-
-                if not skill_content or not skill_content.strip():
-                    raise ValueError(f"Skill instructions missing for {{SKILL_NAME}}.")
-
-                system_prompt = f"""
-                    You are a specialized AI agent.
-
-                    Your assigned skill: {{SKILL_NAME}}
-
-                    Follow the provided skill instructions carefully.
-                    Use them to complete the user's task.
-
-                    Provide a clear, accurate and structured response.
-                    If you cannot complete the task, explain why.
-                """
-
-                response = ollama.chat(
-                    model=MODEL,
-                    messages=[
-                        {{
-                            "role": "system",
-                            "content": system_prompt + "\\n\\nSkill Instructions:\\n" + skill_content
-                        }},
-                        {{
-                            "role": "user",
-                            "content": task
-                        }}
-                    ]
-                )
-
-                return response["message"]["content"]
+                return run_skill(SKILL_NAME, task, skill_content)
             ''')
 
         agent_file_path.write_text(agent_code, encoding="utf-8")

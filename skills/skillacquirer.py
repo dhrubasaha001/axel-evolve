@@ -11,8 +11,9 @@ from urllib.parse import quote, urlsplit
 
 import ollama
 
+from agents.models import model_for
 
-MODEL = "llama3"
+
 MAX_SKILL_ACQUISITION_ATTEMPTS = 3
 MAX_SOURCE_URLS = 3
 MAX_DOCUMENT_BYTES = 1_000_000
@@ -188,7 +189,7 @@ def _discover_documentation_sources(
     previous_failure: str,
 ) -> list[str]:
     response = ollama.chat(
-        model=MODEL,
+        model=model_for("acquirer"),
         format="json",
         messages=[
             {
@@ -269,7 +270,7 @@ def _draft_skill(
     previous_failure: str,
 ) -> SkillDraft:
     response = ollama.chat(
-        model=MODEL,
+        model=model_for("acquirer"),
         format="json",
         messages=[
             {

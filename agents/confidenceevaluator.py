@@ -4,8 +4,7 @@ from typing import Any
 
 import ollama
 
-
-MODEL = "llama3"
+from agents.models import model_for
 
 
 @dataclass(frozen=True)
@@ -24,7 +23,7 @@ def evaluate_output(task: str, agent_output: str) -> ConfidenceEvaluation:
         raise ValueError("Agent output cannot be empty.")
 
     response = ollama.chat(
-        model=MODEL,
+        model=model_for("evaluator"),
         format="json",
         messages=[
             {

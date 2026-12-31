@@ -1,6 +1,9 @@
 from collections.abc import Callable
 from typing import Any
 
+import httpx
+import ollama
+
 from agents.taskanalyzer import Subtask, analyze_task
 from skills.skillregister import (
     acquire_skill,
@@ -18,6 +21,7 @@ from agents.agentgenerator import (
 from agents.agentrunner import agent_name_for_skill, load_agent, run_agent
 from agents.confidenceevaluator import evaluate_output
 from agents.responsecombiner import combine_responses
+from agents.runtime import usable_output
 
 
 LOW_CONFIDENCE_THRESHOLD = 70
@@ -60,10 +64,15 @@ def execute_assigned_tasks(
             continue
 
         dependencies = subtask["depends_on"]
+        missing = [key for key in dependencies if key not in results_by_id]
+        if missing:
+            print(f"Skipping {task_id}: missing prerequisites {missing}")
+            if progress_callback is not None:
+                progress_callback({"event": "subtask_blocked", "id": task_id, "missing": missing})
+            continue
         dependency_results = [
             results_by_id[dependency]
             for dependency in dependencies
-            if isinstance(dependency, str) and dependency in results_by_id
         ]
         task_description = (
             f"Overall user request:\n{prompt}\n\n"
@@ -122,13 +131,20 @@ def execute_assigned_tasks(
                         }
                     )
                 agent = load_agent(agent_name)
+                attempt_task = task_description
+                if attempt > 1:
+                    attempt_task += (
+                        "\n\nThe previous attempt produced no usable answer. "
+                        "Try a different approach and check the requested deliverable. "
+                        "Report failure honestly if you cannot complete it."
+                    )
                 output = (
-                    run_agent(agent, task_description, skill_content)
+                    run_agent(agent, attempt_task, skill_content)
                     if agent is not None
                     else None
                 )
                 attempts += 1
-                if isinstance(output, str) and output.strip():
+                if usable_output(output):
                     successful_result = {
                         "id": task_id,
                         "task": task_description,
@@ -185,6 +201,15 @@ def execute_assigned_tasks(
     return completed_results
 
 
+def _combine_results(task, subtasks, results) -> str:
+    output = combine_responses(task, subtasks, results)
+    completed = {item["id"] for item in results}
+    missing = [step["id"] for step in subtasks if step["id"] not in completed]
+    if missing:
+        return f"Partial result. Incomplete steps: {', '.join(missing)}\n\n{output}"
+    return output
+
+
 def run_feedback_loop(
     task: str,
     subtasks: list[Subtask],
@@ -199,13 +224,13 @@ def run_feedback_loop(
     for rerun_number in range(MAX_FEEDBACK_RERUNS + 1):
         try:
             evaluation = evaluate_output(task, current_output)
-        except ValueError as error:
+        except (ValueError, ConnectionError, httpx.TransportError, ollama.ResponseError) as error:
             print(f"\nConfidence evaluation unavailable: {error}")
             return current_output
 
         print(f"\nConfidence evaluation: {evaluation.confidence}/100")
         print(evaluation.assessment)
-        if evaluation.confidence >= LOW_CONFIDENCE_THRESHOLD:
+        if len(current_results) == len(subtasks) and evaluation.confidence >= LOW_CONFIDENCE_THRESHOLD:
             return current_output
 
         while True:
@@ -256,7 +281,7 @@ def run_feedback_loop(
             )
             return current_output
 
-        current_output = combine_responses(task, subtasks, current_results)
+        current_output = _combine_results(task, subtasks, current_results)
         print("\nRevised combined response:")
         print(current_output)
 
@@ -407,7 +432,7 @@ def execute_task(
     if not completed_results:
         raise RuntimeError("No subtasks completed successfully.")
 
-    combined_output = combine_responses(prompt, subtasks, completed_results)
+    combined_output = _combine_results(prompt, subtasks, completed_results)
     if progress_callback is not None:
         progress_callback(
             {"event": "response_combined", "final_response": combined_output}
@@ -418,8 +443,13 @@ def execute_task(
         evaluation = evaluate_output(prompt, combined_output)
         confidence = evaluation.confidence
         assessment = evaluation.assessment
-    except ValueError as error:
+    except (ValueError, ConnectionError, httpx.TransportError, ollama.ResponseError) as error:
         assessment = f"Confidence evaluation unavailable: {error}"
+
+    if len(completed_results) < len(subtasks):
+        if confidence is not None:
+            confidence = min(confidence, LOW_CONFIDENCE_THRESHOLD - 1)
+        assessment = "Some planned steps did not complete. " + assessment
 
     task_result = {
         "task": prompt,
@@ -448,7 +478,7 @@ def main() -> None:
         print("\nNo subtasks completed successfully; there is no response to combine.")
         return
 
-    combined_output = combine_responses(prompt, subtasks, completed_results)
+    combined_output = _combine_results(prompt, subtasks, completed_results)
     print("\nCombined response:")
     print(combined_output)
     run_feedback_loop(
